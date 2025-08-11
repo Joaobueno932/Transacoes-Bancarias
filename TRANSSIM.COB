@@ -1,0 +1,179 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. TRANS-SIMULATOR.
+       AUTHOR. DESENVOLVEDOR.
+       DATE-WRITTEN. 2025-01-08.
+       
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT TRANSACTION-IN ASSIGN TO "TRANSACTIONS_IN.DAT"
+               ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT ACCOUNT-MASTER ASSIGN TO "ACCOUNTS.DAT"
+               ORGANIZATION IS INDEXED
+               ACCESS MODE IS DYNAMIC
+               RECORD KEY IS AM-ACCOUNT-NUMBER
+               FILE STATUS IS WS-FILE-STATUS.
+           SELECT TRANSACTION-LOG ASSIGN TO "TRANSACTION_LOG.RPT"
+               ORGANIZATION IS LINE SEQUENTIAL.
+       
+       DATA DIVISION.
+       FILE SECTION.
+       FD TRANSACTION-IN.
+       01 TRANSACTION-RECORD-IN.
+           05 TR-ACCOUNT-NUMBER-IN PIC 9(10).
+           05 TR-TYPE-IN           PIC X(1).  *> D=DEBITO, C=CREDITO
+           05 TR-AMOUNT-IN         PIC 9(7)V99.
+           05 TR-DESCRIPTION-IN    PIC X(30).
+       
+       FD ACCOUNT-MASTER.
+       01 ACCOUNT-MASTER-RECORD.
+           05 AM-ACCOUNT-NUMBER    PIC 9(10).
+           05 AM-ACCOUNT-HOLDER    PIC X(30).
+           05 AM-BALANCE           PIC S9(9)V99.
+       
+       FD TRANSACTION-LOG.
+       01 LOG-LINE             PIC X(132).
+       
+       WORKING-STORAGE SECTION.
+       01 WS-EOF-TRANSACTION   PIC X VALUE 'N'.
+       01 WS-FILE-STATUS       PIC X(2).
+           88 FS-SUCCESS           VALUE "00".
+           88 FS-NOT-FOUND         VALUE "23".
+       
+       01 WS-TRANSACTION-COUNT PIC 9(5) VALUE ZERO.
+       01 WS-SUCCESS-COUNT     PIC 9(5) VALUE ZERO.
+       01 WS-FAILURE-COUNT     PIC 9(5) VALUE ZERO.
+       
+       01 WS-LOG-HEADER.
+           05 FILLER             PIC X(40) VALUE SPACES.
+           05 FILLER             PIC X(30) VALUE "LOG DE TRANSACOES BANCARIAS".
+           05 FILLER             PIC X(62) VALUE SPACES.
+       
+       01 WS-LOG-DETAIL.
+           05 LD-ACCOUNT-NUMBER  PIC 9(10).
+           05 FILLER             PIC X(2) VALUE SPACES.
+           05 LD-TYPE            PIC X(1).
+           05 FILLER             PIC X(2) VALUE SPACES.
+           05 LD-AMOUNT          PIC ZZZ,ZZZ.99.
+           05 FILLER             PIC X(2) VALUE SPACES.
+           05 LD-DESCRIPTION     PIC X(30).
+           05 FILLER             PIC X(2) VALUE SPACES.
+           05 LD-STATUS          PIC X(10).
+           05 FILLER             PIC X(2) VALUE SPACES.
+           05 LD-MESSAGE         PIC X(40).
+       
+       PROCEDURE DIVISION.
+       MAIN-LOGIC.
+           PERFORM INITIALIZE-PROGRAM.
+           PERFORM PROCESS-TRANSACTIONS UNTIL WS-EOF-TRANSACTION = 'Y'.
+           PERFORM FINALIZE-PROGRAM.
+           STOP RUN.
+       
+       INITIALIZE-PROGRAM.
+           OPEN I-O ACCOUNT-MASTER.
+           IF NOT FS-SUCCESS
+               DISPLAY "ARQUIVO DE CONTAS NAO ENCONTRADO OU ERRO AO ABRIR. CRIANDO ARQUIVO DE EXEMPLO..."
+               PERFORM CREATE-SAMPLE-ACCOUNTS-FILE
+           ELSE
+               *> Tentar ler o primeiro registro para verificar se o arquivo está vazio
+               READ ACCOUNT-MASTER NEXT RECORD AT END
+                   DISPLAY "ARQUIVO DE CONTAS VAZIO. CRIANDO ARQUIVO DE EXEMPLO..."
+                   PERFORM CREATE-SAMPLE-ACCOUNTS-FILE
+               END-READ
+           END-IF.
+           
+           OPEN INPUT TRANSACTION-IN.
+           OPEN OUTPUT TRANSACTION-LOG.
+           
+           MOVE WS-LOG-HEADER TO LOG-LINE.
+           WRITE LOG-LINE.
+           MOVE SPACES TO LOG-LINE.
+           WRITE LOG-LINE.
+       
+       CREATE-SAMPLE-ACCOUNTS-FILE.
+           CLOSE ACCOUNT-MASTER.
+           OPEN OUTPUT ACCOUNT-MASTER.
+           
+           MOVE 1000000001 TO AM-ACCOUNT-NUMBER.
+           MOVE "JOAO SILVA" TO AM-ACCOUNT-HOLDER.
+           MOVE 10000.00 TO AM-BALANCE.
+           WRITE ACCOUNT-MASTER-RECORD.
+           
+           MOVE 1000000002 TO AM-ACCOUNT-NUMBER.
+           MOVE "MARIA SOUZA" TO AM-ACCOUNT-HOLDER.
+           MOVE 5000.00 TO AM-BALANCE.
+           WRITE ACCOUNT-MASTER-RECORD.
+           
+           MOVE 1000000003 TO AM-ACCOUNT-NUMBER.
+           MOVE "PEDRO ALVES" TO AM-ACCOUNT-HOLDER.
+           MOVE 2500.00 TO AM-BALANCE.
+           WRITE ACCOUNT-MASTER-RECORD.
+           
+           CLOSE ACCOUNT-MASTER.
+           OPEN I-O ACCOUNT-MASTER.
+           DISPLAY "ARQUIVO DE CONTAS DE EXEMPLO CRIADO/REINICIADO.".
+       
+       PROCESS-TRANSACTIONS.
+           READ TRANSACTION-IN
+               AT END MOVE 'Y' TO WS-EOF-TRANSACTION
+               NOT AT END PERFORM PROCESS-SINGLE-TRANSACTION
+           END-READ.
+       
+       PROCESS-SINGLE-TRANSACTION.
+           ADD 1 TO WS-TRANSACTION-COUNT.
+           MOVE TR-ACCOUNT-NUMBER-IN TO LD-ACCOUNT-NUMBER.
+           MOVE TR-TYPE-IN TO LD-TYPE.
+           MOVE TR-AMOUNT-IN TO LD-AMOUNT.
+           MOVE TR-DESCRIPTION-IN TO LD-DESCRIPTION.
+           
+           MOVE TR-ACCOUNT-NUMBER-IN TO AM-ACCOUNT-NUMBER.
+           READ ACCOUNT-MASTER INVALID KEY
+               MOVE "FALHA" TO LD-STATUS
+               MOVE "CONTA NAO ENCONTRADA" TO LD-MESSAGE
+               ADD 1 TO WS-FAILURE-COUNT
+               PERFORM WRITE-LOG-DETAIL
+           NOT INVALID KEY
+               EVALUATE TR-TYPE-IN
+                   WHEN 'C'
+                       ADD TR-AMOUNT-IN TO AM-BALANCE
+                       MOVE "SUCESSO" TO LD-STATUS
+                       MOVE "CREDITO REALIZADO" TO LD-MESSAGE
+                       ADD 1 TO WS-SUCCESS-COUNT
+                   WHEN 'D'
+                       IF AM-BALANCE >= TR-AMOUNT-IN
+                           SUBTRACT TR-AMOUNT-IN FROM AM-BALANCE
+                           MOVE "SUCESSO" TO LD-STATUS
+                           MOVE "DEBITO REALIZADO" TO LD-MESSAGE
+                           ADD 1 TO WS-SUCCESS-COUNT
+                       ELSE
+                           MOVE "FALHA" TO LD-STATUS
+                           MOVE "SALDO INSUFICIENTE" TO LD-MESSAGE
+                           ADD 1 TO WS-FAILURE-COUNT
+                       END-IF
+                   WHEN OTHER
+                       MOVE "FALHA" TO LD-STATUS
+                       MOVE "TIPO DE TRANSACAO INVALIDO" TO LD-MESSAGE
+                       ADD 1 TO WS-FAILURE-COUNT
+               END-EVALUATE.
+               
+               REWRITE ACCOUNT-MASTER-RECORD
+                   INVALID KEY DISPLAY "ERRO REWRITE: " WS-FILE-STATUS
+               END-REWRITE.
+               PERFORM WRITE-LOG-DETAIL.
+           END-READ.
+       
+       WRITE-LOG-DETAIL.
+           MOVE WS-LOG-DETAIL TO LOG-LINE.
+           WRITE LOG-LINE.
+       
+       FINALIZE-PROGRAM.
+           CLOSE TRANSACTION-IN.
+           CLOSE ACCOUNT-MASTER.
+           CLOSE TRANSACTION-LOG.
+           
+           DISPLAY "SIMULACAO DE TRANSACOES CONCLUIDA."
+           DISPLAY "TOTAL DE TRANSACOES: " WS-TRANSACTION-COUNT.
+           DISPLAY "TRANSACOES COM SUCESSO: " WS-SUCCESS-COUNT.
+           DISPLAY "TRANSACOES COM FALHA: " WS-FAILURE-COUNT.
+
+
